@@ -1,12 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { SCENE_CONFIGS, TOTAL_FRAMES, getFramePath, SceneConfig } from "./scene-config";
+import { createFrameStore, getDecodeWindowSize } from "../../lib/frameStore";
+import { drawCover, fitCanvas } from "../../lib/canvas";
+
+// Time constant of the easing toward the scroll position, in seconds.
+const SMOOTHING_SECONDS = 0.13;
+
+const getFrameUrl = (_folder: string, frameNumber: number) => getFramePath(frameNumber);
 
 export function CinematicHero() {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   const [activeScene, setActiveScene] = useState<SceneConfig>(SCENE_CONFIGS[0]);
   const [sceneOpacity, setSceneOpacity] = useState(1);
@@ -14,137 +20,72 @@ export function CinematicHero() {
   const [sceneBlur, setSceneBlur] = useState(0);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [hasScrolled, setHasScrolled] = useState(false);
-  const [loadedCount, setLoadedCount] = useState(0);
+  const [loadPercent, setLoadPercent] = useState(0);
   const [isReady, setIsReady] = useState(false);
-  const [useVideoFallback, setUseVideoFallback] = useState(false);
 
-  // Cached frame images for zero-lag canvas scrubbing
-  const framesRef = useRef<(HTMLImageElement | null)[]>(new Array(TOTAL_FRAMES + 1).fill(null));
-  const currentRenderedFrameRef = useRef<number>(1);
-  const rafIdRef = useRef<number | null>(null);
-  const targetFrameRef = useRef<number>(1);
-
-  // Draw frame on canvas with aspect ratio preservation (cover) and optional crossfade interpolation
-  const drawFrame = useCallback((img: HTMLImageElement | HTMLVideoElement, blendImg?: HTMLImageElement | null, blendWeight = 0) => {
+  // Scroll-driven overlay state, frame loading and smoothed playback
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx) return;
+    const ctx = canvas?.getContext("2d", { alpha: false });
+    if (!canvas || !ctx) return;
 
-    const cw = canvas.width;
-    const ch = canvas.height;
-    if (cw === 0 || ch === 0) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let target = 0; // scroll progress, 0 to 1
+    let current = 0;
+    let targetFrame = 0;
+    let drawnBitmap: ImageBitmap | null = null;
+    let drawRequest = 0;
+    let loop = 0;
+    let lastTime = 0;
 
-    let sourceW = 1920;
-    let sourceH = 1080;
+    const store = createFrameStore({
+      scenes: [{ folder: "coaster", frameCount: TOTAL_FRAMES }],
+      getUrl: getFrameUrl,
+      windowSize: getDecodeWindowSize(),
+      // Decodes finish in bursts, so draw at most once per screen refresh.
+      onDecoded: () => {
+        if (drawRequest) return;
+        drawRequest = requestAnimationFrame(() => {
+          drawRequest = 0;
+          draw();
+        });
+      },
+      onProgress: (percent, ready) => {
+        setLoadPercent(percent);
+        if (ready) setIsReady(true);
+      },
+    });
 
-    if (img instanceof HTMLImageElement) {
-      sourceW = img.naturalWidth || 1920;
-      sourceH = img.naturalHeight || 1080;
-    } else if (img instanceof HTMLVideoElement) {
-      sourceW = img.videoWidth || 1920;
-      sourceH = img.videoHeight || 1080;
+    // Draws the best available frame, skipping repeat draws.
+    function draw() {
+      if (!ctx) return;
+      const nearest = store.getNearest(targetFrame);
+      if (!nearest || nearest.bitmap === drawnBitmap) return;
+      drawCover(ctx, nearest.bitmap);
+      drawnBitmap = nearest.bitmap;
     }
 
-    // Cover math
-    const hRatio = cw / sourceW;
-    const vRatio = ch / sourceH;
-    const ratio = Math.max(hRatio, vRatio);
-
-    const centerShiftX = (cw - sourceW * ratio) / 2;
-    const centerShiftY = (ch - sourceH * ratio) / 2;
-    const destW = sourceW * ratio;
-    const destH = sourceH * ratio;
-
-    // Render base frame
-    ctx.globalAlpha = 1.0;
-    ctx.drawImage(img, 0, 0, sourceW, sourceH, centerShiftX, centerShiftY, destW, destH);
-
-    // If sub-frame interpolation is active and adjacent frame is available, blend subtly for ultra-smoothness
-    if (blendImg && blendImg.complete && blendWeight > 0.03) {
-      ctx.globalAlpha = Math.min(blendWeight, 0.85);
-      ctx.drawImage(blendImg, 0, 0, sourceW, sourceH, centerShiftX, centerShiftY, destW, destH);
-      ctx.globalAlpha = 1.0;
-    }
-  }, []);
-
-  // Preload initial frames rapidly, then lazily stream the remainder
-  useEffect(() => {
-    let isCancelled = false;
-    let count = 0;
-
-    // Set canvas dimensions
-    const updateCanvasResolution = () => {
-      if (canvasRef.current) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvasRef.current.width = window.innerWidth * dpr;
-        canvasRef.current.height = window.innerHeight * dpr;
+    const showFrame = (value: number) => {
+      const frame = Math.round(value * (TOTAL_FRAMES - 1));
+      if (frame !== targetFrame) {
+        targetFrame = frame;
+        store.setPlayhead(frame);
       }
-    };
-    updateCanvasResolution();
-    window.addEventListener("resize", updateCanvasResolution);
-
-    // Progressive loading pipeline
-    const loadFrame = (idx: number): Promise<void> => {
-      return new Promise((resolve) => {
-        if (framesRef.current[idx]) {
-          resolve();
-          return;
-        }
-        const img = new Image();
-        img.src = getFramePath(idx);
-        img.onload = () => {
-          if (!isCancelled) {
-            framesRef.current[idx] = img;
-            count++;
-            setLoadedCount(count);
-            // First frame loaded renders immediately
-            if (idx === 1 && currentRenderedFrameRef.current === 1) {
-              drawFrame(img);
-              setIsReady(true);
-            }
-          }
-          resolve();
-        };
-        img.onerror = () => {
-          resolve();
-        };
-      });
+      draw();
     };
 
-    // Load all frames with priority ordering
-    const preloadSequence = async () => {
-      // 1. Initial immediate batch
-      const immediateBatch: Promise<void>[] = [];
-      for (let i = 1; i <= Math.min(45, TOTAL_FRAMES); i++) {
-        immediateBatch.push(loadFrame(i));
-      }
-      await Promise.all(immediateBatch);
-      setIsReady(true);
-
-      // 2. Continuous parallel loading for all remaining frames
-      for (let i = 46; i <= TOTAL_FRAMES; i += 10) {
-        if (isCancelled) break;
-        const chunk: Promise<void>[] = [];
-        for (let j = i; j < i + 10 && j <= TOTAL_FRAMES; j++) {
-          chunk.push(loadFrame(j));
-        }
-        await Promise.all(chunk);
-      }
+    // Eases at the same speed on any refresh rate, and stops once caught up.
+    const tick = (time: number) => {
+      const elapsed = Math.min(0.1, lastTime ? (time - lastTime) / 1000 : 1 / 60);
+      lastTime = time;
+      const ease = reduceMotion ? 1 : 1 - Math.exp(-elapsed / SMOOTHING_SECONDS);
+      current += (target - current) * ease;
+      const settled = Math.abs(target - current) * TOTAL_FRAMES < 0.1;
+      if (settled) current = target;
+      showFrame(current);
+      loop = settled ? 0 : requestAnimationFrame(tick);
+      if (settled) lastTime = 0;
     };
-
-    preloadSequence();
-
-    return () => {
-      isCancelled = true;
-      window.removeEventListener("resize", updateCanvasResolution);
-    };
-  }, [drawFrame]);
-
-  // Main scroll loop with RAF interpolation and physics-based inertia
-  useEffect(() => {
-    let currentRenderFrame = 1;
-    let targetFrame = 1;
 
     const handleScroll = () => {
       if (!containerRef.current) return;
@@ -156,14 +97,11 @@ export function CinematicHero() {
       const scrolledDist = -rect.top;
       const rawProgress = Math.min(Math.max(scrolledDist / totalScrollableDistance, 0), 1);
 
-      setScrollProgress(rawProgress);
-      if (rawProgress > 0.01 && !hasScrolled) {
-        setHasScrolled(true);
-      }
+      target = rawProgress;
+      if (!loop) loop = requestAnimationFrame(tick);
 
-      // Calculate target frame
-      targetFrame = 1 + Math.round(rawProgress * (TOTAL_FRAMES - 1));
-      targetFrameRef.current = targetFrame;
+      setScrollProgress(rawProgress);
+      if (rawProgress > 0.01) setHasScrolled(true);
 
       // Update typography scene state
       let foundScene = SCENE_CONFIGS[0];
@@ -210,58 +148,33 @@ export function CinematicHero() {
       setSceneOpacity(opacity);
       setSceneTranslateY(translateY);
       setSceneBlur(blur);
-
-      // Video fallback sync if frames are absent
-      if (useVideoFallback && videoRef.current && videoRef.current.duration) {
-        videoRef.current.currentTime = rawProgress * videoRef.current.duration;
-      }
     };
 
-    // Render loop using requestAnimationFrame with smoothed float interpolation
-    const tick = () => {
-      // Gentle damping factor (0.12 instead of 0.35) makes motion silky, deliberate, and weightier
-      const diff = targetFrameRef.current - currentRenderFrame;
-      if (Math.abs(diff) > 0.005) {
-        currentRenderFrame += diff * 0.12;
-
-        const baseFrame = Math.max(1, Math.min(TOTAL_FRAMES, Math.floor(currentRenderFrame)));
-        const nextFrame = Math.min(TOTAL_FRAMES, baseFrame + 1);
-        const subFrameFraction = currentRenderFrame - baseFrame; // 0.0 to 1.0
-
-        const baseImg = framesRef.current[baseFrame];
-        const nextImg = framesRef.current[nextFrame];
-
-        if (baseImg && baseImg.complete) {
-          drawFrame(baseImg, nextImg, subFrameFraction);
-          currentRenderedFrameRef.current = Math.round(currentRenderFrame);
-        } else {
-          // Fallback nearest loaded frame lookup
-          for (let offset = 1; offset < 20; offset++) {
-            const lower = baseFrame - offset;
-            const higher = baseFrame + offset;
-            if (lower >= 1 && framesRef.current[lower]?.complete) {
-              drawFrame(framesRef.current[lower]!);
-              break;
-            } else if (higher <= TOTAL_FRAMES && framesRef.current[higher]?.complete) {
-              drawFrame(framesRef.current[higher]!);
-              break;
-            }
-          }
-        }
+    const resizeObserver = new ResizeObserver(() => {
+      if (fitCanvas(canvas)) {
+        drawnBitmap = null; // resizing clears the canvas
+        draw();
       }
-
-      rafIdRef.current = requestAnimationFrame(tick);
-    };
+      handleScroll();
+    });
+    resizeObserver.observe(canvas);
+    fitCanvas(canvas);
+    store.start();
 
     window.addEventListener("scroll", handleScroll, { passive: true });
     handleScroll();
-    rafIdRef.current = requestAnimationFrame(tick);
+    // Start where the page already is, without animating from the top.
+    current = target;
+    showFrame(current);
 
     return () => {
       window.removeEventListener("scroll", handleScroll);
-      if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+      resizeObserver.disconnect();
+      cancelAnimationFrame(loop);
+      cancelAnimationFrame(drawRequest);
+      store.destroy();
     };
-  }, [drawFrame, hasScrolled, useVideoFallback]);
+  }, []);
 
   // Position class mapper for editorial scene typography
   const getPositionClasses = (pos: SceneConfig["position"]) => {
@@ -298,18 +211,6 @@ export function CinematicHero() {
           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         />
 
-        {/* Video fallback element if direct video sync is selected */}
-        {useVideoFallback && (
-          <video
-            ref={videoRef}
-            src="/theme-park-hero.mp4"
-            muted
-            playsInline
-            preload="auto"
-            className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-          />
-        )}
-
         {/* Cinematic Vignette & Edge Shadow Overlay */}
         <div className="absolute inset-0 pointer-events-none cinematic-vignette opacity-85" />
         <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#07090e] via-[#07090e]/40 to-transparent pointer-events-none" />
@@ -317,13 +218,13 @@ export function CinematicHero() {
 
         {/* Scene Typography Layer - Dynamic positioning */}
         <div
-          className={`absolute pointer-events-none max-w-xl transition-all duration-75 ease-out flex flex-col ${getPositionClasses(
+          className={`absolute pointer-events-none max-w-xl flex flex-col ${getPositionClasses(
             activeScene.position
           )}`}
           style={{
             opacity: sceneOpacity,
             transform: `translateY(${sceneTranslateY}px)`,
-            filter: `blur(${sceneBlur}px)`,
+            filter: sceneBlur > 0.05 ? `blur(${sceneBlur}px)` : undefined,
           }}
         >
           {/* Scene Tag */}
@@ -378,13 +279,13 @@ export function CinematicHero() {
             {/* Minimal Progress Bar */}
             <div className="w-24 sm:w-36 h-[2px] bg-white/10 rounded-full mt-1.5 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-amber-400 via-rose-500 to-indigo-500 transition-all duration-75 ease-out rounded-full"
+                className="h-full bg-gradient-to-r from-amber-400 via-rose-500 to-indigo-500 rounded-full"
                 style={{ width: `${Math.round(scrollProgress * 100)}%` }}
               />
             </div>
           </div>
           <span className="text-[9px] font-mono text-white/30 tracking-widest hidden sm:inline-block">
-            {currentRenderedFrameRef.current} / {TOTAL_FRAMES} FR
+            {1 + Math.round(scrollProgress * (TOTAL_FRAMES - 1))} / {TOTAL_FRAMES} FR
           </span>
         </div>
 
@@ -439,11 +340,11 @@ export function CinematicHero() {
         </div>
 
         {/* Preload Progress Indicator (Discreet top bar) */}
-        {loadedCount < TOTAL_FRAMES && (
+        {!isReady && (
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/5 pointer-events-none">
             <div
-              className="h-full bg-amber-400/40 transition-all duration-300"
-              style={{ width: `${(loadedCount / TOTAL_FRAMES) * 100}%` }}
+              className="h-full bg-amber-400/40 transition-[width] duration-300"
+              style={{ width: `${loadPercent}%` }}
             />
           </div>
         )}
