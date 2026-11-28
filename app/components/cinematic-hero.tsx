@@ -18,7 +18,6 @@ export function CinematicHero() {
   const [sceneOpacity, setSceneOpacity] = useState(1);
   const [sceneTranslateY, setSceneTranslateY] = useState(0);
   const [sceneBlur, setSceneBlur] = useState(0);
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
   const [isReady, setIsReady] = useState(false);
@@ -100,7 +99,6 @@ export function CinematicHero() {
       target = rawProgress;
       if (!loop) loop = requestAnimationFrame(tick);
 
-      setScrollProgress(rawProgress);
       if (rawProgress > 0.01) setHasScrolled(true);
 
       // Update typography scene state
@@ -265,30 +263,6 @@ export function CinematicHero() {
           )}
         </div>
 
-        {/* Scrub Telemetry / HUD Indicator (Corner) */}
-        <div className="absolute bottom-8 left-6 sm:left-12 flex items-center gap-4 pointer-events-none z-20">
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono tracking-widest text-white/40 uppercase">
-                TIMELINE
-              </span>
-              <span className="text-[10px] font-mono font-bold text-amber-400">
-                {Math.round(scrollProgress * 100)}%
-              </span>
-            </div>
-            {/* Minimal Progress Bar */}
-            <div className="w-24 sm:w-36 h-[2px] bg-white/10 rounded-full mt-1.5 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-amber-400 via-rose-500 to-indigo-500 rounded-full"
-                style={{ width: `${Math.round(scrollProgress * 100)}%` }}
-              />
-            </div>
-          </div>
-          <span className="text-[9px] font-mono text-white/30 tracking-widest hidden sm:inline-block">
-            {1 + Math.round(scrollProgress * (TOTAL_FRAMES - 1))} / {TOTAL_FRAMES} FR
-          </span>
-        </div>
-
         {/* Initial Scroll Down Indicator */}
         <div
           className={`absolute bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none transition-all duration-700 ${
@@ -301,42 +275,6 @@ export function CinematicHero() {
           <div className="w-5 h-8 rounded-full border border-white/30 flex items-start justify-center p-1">
             <div className="w-1 h-2 rounded-full bg-amber-400 animate-bounce" />
           </div>
-        </div>
-
-        {/* Ride Quick-Jump Dots on Right Side */}
-        <div className="absolute right-6 top-1/2 -translate-y-1/2 hidden lg:flex flex-col gap-3 pointer-events-auto z-20">
-          {SCENE_CONFIGS.map((scene, idx) => {
-            const isActive = activeScene.id === scene.id;
-            return (
-              <button
-                key={scene.id}
-                onClick={() => {
-                  if (containerRef.current) {
-                    const totalDist = containerRef.current.offsetHeight - window.innerHeight;
-                    const targetScroll = containerRef.current.offsetTop + scene.peakProgress * totalDist;
-                    window.scrollTo({ top: targetScroll, behavior: "smooth" });
-                  }
-                }}
-                className="group flex items-center justify-end gap-3 focus:outline-none"
-                aria-label={`Jump to ${scene.name}`}
-              >
-                <span
-                  className={`text-[10px] font-semibold uppercase tracking-wider transition-all duration-200 opacity-0 group-hover:opacity-100 ${
-                    isActive ? "text-amber-400 opacity-100" : "text-white/60"
-                  }`}
-                >
-                  {scene.name}
-                </span>
-                <span
-                  className={`block rounded-full transition-all duration-300 ${
-                    isActive
-                      ? "w-2.5 h-6 bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.8)]"
-                      : "w-2 h-2 bg-white/25 group-hover:bg-white/60"
-                  }`}
-                />
-              </button>
-            );
-          })}
         </div>
 
         {/* Preload Progress Indicator (Discreet top bar) */}
