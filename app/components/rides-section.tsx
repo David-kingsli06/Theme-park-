@@ -144,7 +144,7 @@ export function RidesSection() {
 
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[11px] font-mono tracking-widest uppercase text-white/40">
-                        0{idx + 1} // {ride.category}
+                        0{idx + 1} {"//"} {ride.category}
                       </span>
                       <span
                         className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10"
