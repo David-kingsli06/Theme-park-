@@ -127,7 +127,7 @@ export function CinematicHero() {
       let translateY = 0;
       let blur = 0;
 
-      if (progressInScene < 0.15) {
+      if (progressInScene < 0.15 && foundScene !== SCENE_CONFIGS[0]) {
         const t = Math.max(0, progressInScene / 0.15);
         opacity = t;
         translateY = (1 - t) * 16;
@@ -198,7 +198,7 @@ export function CinematicHero() {
       id="hero"
       ref={containerRef}
       className="relative w-full bg-[#07090e]"
-      style={{ height: "1050vh" }} // 10.5x viewport track: gives each scene expansive reading scroll distance
+      style={{ height: "770vh" }} // scroll track: keeps the same scroll distance per frame
     >
       {/* Sticky Viewport Container */}
       <div className="sticky top-0 w-full h-screen overflow-hidden bg-[#07090e] select-none">

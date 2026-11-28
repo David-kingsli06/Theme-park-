@@ -9,7 +9,7 @@ export default function Home() {
 
       {/* 
         THE SCROLL-CONTROLLED VIDEO IS THE SOLE HERO EXPERIENCE
-        Pure cinematic theme park journey scrubbing through all 4 rides.
+        Pure cinematic theme park journey scrubbing through all 3 rides.
       */}
       <CinematicHero />
     </main>

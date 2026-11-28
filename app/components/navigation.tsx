@@ -51,12 +51,12 @@ export function Navigation() {
           <span className="flex items-center gap-2.5">
             {/* One mark per ride */}
             <span aria-hidden="true" className="flex gap-1">
-              {["bg-amber-400", "bg-sky-400", "bg-rose-400", "bg-violet-400"].map((color) => (
+              {["bg-sky-400", "bg-rose-400", "bg-violet-400"].map((color) => (
                 <span key={color} className={`h-[3px] w-3 rounded-full ${color}`} />
               ))}
             </span>
             <span className="text-[9px] md:text-[10px] font-semibold uppercase leading-none tracking-[0.28em] text-white/75">
-              4 Rides
+              3 Rides
             </span>
           </span>
         </p>

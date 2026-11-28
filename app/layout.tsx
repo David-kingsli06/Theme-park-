@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "LUMINA THEME PARK | Cinematic Adventure Journey",
-  description: "Experience four legendary rides through an interactive cinematic scroll-driven journey.",
+  description: "Experience three legendary rides through an interactive cinematic scroll-driven journey.",
 };
 
 export default function RootLayout({
